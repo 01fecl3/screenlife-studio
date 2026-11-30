@@ -1,0 +1,7 @@
+node_modules/
+dist/
+verification/
+build/
+*.screenlife
+!examples/WindowStudy.screenlife
+.DS_Store

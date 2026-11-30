@@ -1,0 +1,26 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' data:; connect-src 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>桌面影像工作台</title>
+<link rel="stylesheet" href="style.css"><script defer src="engine.js"></script><script defer src="studio.js"></script></head>
+<body>
+<header><div class="brand"><span class="logo">◫</span><div><strong>桌面影像工作台</strong><small>SCREENLIFE STUDIO · 0.2</small></div></div>
+<div class="file-actions"><button id="new">新建</button><button id="demo">示例</button><button id="open">打开</button><button id="save">保存</button><button id="undo" title="⌘Z">撤销</button><button id="redo" title="⇧⌘Z">重做</button><button id="export" class="primary">导出 MP4</button></div></header>
+<main>
+<aside class="library">
+<div class="section"><span class="label">01 / 素材库</span><button id="import">＋ 导入</button></div><div id="assets"></div>
+<div class="section"><span class="label">02 / 窗口</span></div><div class="tool-grid"><button data-add="text">＋ 备忘录</button><button data-add="chat">＋ 聊天</button></div><div id="windows"></div>
+<div class="section"><span class="label">03 / 表现手法</span></div>
+<label class="field">配对窗口<select id="partner"></select></label>
+<div class="presets"><button id="cover">遮挡后显露 <span>↗</span></button><button id="side">并列对照 <span>↗</span></button><button id="stack">复制堆叠 <span>↗</span></button></div>
+</aside>
+<section class="stage">
+<div class="stage-top"><span class="label">画面预览</span><span id="project-name"></span><span class="dim">1280 × 720</span></div>
+<div id="canvas-box"><canvas id="view" width="1280" height="720" aria-label="可编辑的桌面预览"></canvas></div>
+<div class="transport"><button id="home" title="返回起点">|◀</button><button id="play">▶ 播放</button><output id="clock">00:00.00</output><input id="seek" type="range" min="0" max="12" step="0.0333333" value="0" aria-label="播放位置"></div>
+</section>
+<aside class="inspect"><div class="section"><span class="label">属性与事件</span></div><div id="inspector"></div></aside>
+<section class="timeline">
+<div class="timeline-head"><span class="label">时间线</span><span class="dim">拖动事件改时间 · 拖动右缘改时长</span><label>总长 <input id="duration" type="number" min="1" max="120" step=".5"> 秒</label></div>
+<div id="tracks-scroll"><div id="timeline"></div></div>
+</section>
+</main><footer><span id="status" role="status">就绪，本地运行</span><progress id="progress" max="1" value="0" hidden></progress><span class="offline">● 离线工作区</span></footer></body></html>

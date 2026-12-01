@@ -1,14 +1,14 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' data:; connect-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>桌面影像工作台</title>
-<link rel="stylesheet" href="style.css"><script defer src="engine.js"></script><script defer src="studio.js"></script></head>
+<link rel="stylesheet" href="style.css"><script defer src="apps.js"></script><script defer src="engine.js"></script><script defer src="app-paint.js"></script><script defer src="studio.js"></script></head>
 <body>
-<header><div class="brand"><span class="logo">◫</span><div><strong>桌面影像工作台</strong><small>SCREENLIFE STUDIO · 0.2</small></div></div>
+<header><div class="brand"><span class="logo">◫</span><div><strong>桌面影像工作台</strong><small>SCREENLIFE STUDIO · 0.3</small></div></div>
 <div class="file-actions"><button id="new">新建</button><button id="demo">示例</button><button id="open">打开</button><button id="save">保存</button><button id="undo" title="⌘Z">撤销</button><button id="redo" title="⇧⌘Z">重做</button><button id="export" class="primary">导出 MP4</button></div></header>
 <main>
 <aside class="library">
 <div class="section"><span class="label">01 / 素材库</span><button id="import">＋ 导入</button></div><div id="assets"></div>
-<div class="section"><span class="label">02 / 窗口</span></div><div class="tool-grid"><button data-add="text">＋ 备忘录</button><button data-add="chat">＋ 聊天</button></div><div id="windows"></div>
+<div class="section"><span class="label">应用与窗口</span><button id="tour">演示工程</button></div><div class="tool-grid" id="app-library"></div><div class="tool-grid"><button data-add="text">＋ 备忘录</button><button data-add="chat">＋ 简易聊天</button></div><div id="windows"></div>
 <div class="section"><span class="label">03 / 表现手法</span></div>
 <label class="field">配对窗口<select id="partner"></select></label>
 <div class="presets"><button id="cover">遮挡后显露 <span>↗</span></button><button id="side">并列对照 <span>↗</span></button><button id="stack">复制堆叠 <span>↗</span></button></div>

@@ -13,7 +13,7 @@ test('遮挡、显露和回拖播放头可重复计算', () => {
 });
 
 test('点击锚点在窗口范围内，旧工程仍可读取', () => {
-  const p = engine.blank(), w = engine.win('image');
+  const p = engine.blank(), w = engine.win('text');
   p.windows.push(w);
   assert.doesNotThrow(()=>engine.validate(p));
   p.events.push(engine.event(w.id,'click',1,.6,{anchorX:.5,anchorY:1}));

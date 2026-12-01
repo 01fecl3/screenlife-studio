@@ -2,6 +2,8 @@ const {app,BrowserWindow,ipcMain,dialog,session}=require('electron');
 const fs=require('node:fs/promises'), path=require('node:path'), os=require('node:os');
 const {spawn}=require('node:child_process');
 const {validate,W,H,FPS}=require('./engine');
+const {startEncoder}=require('./encoder.cjs');
+const {spans}=require('./apps');
 const bundled=path.join(process.resourcesPath,'ffmpeg');
 const ff=require('node:fs').existsSync(bundled)?bundled:
   (process.env.STUDIO_FFMPEG||path.join(__dirname,'build/encoder/ffmpeg'));
@@ -23,7 +25,7 @@ function register(name,fn){
 }
 async function clean(){
   const j=job; job=null;
-  if(j){await j.handle?.close().catch(()=>{});await fs.rm(j.dir,{recursive:true,force:true});}
+  if(j){await j.encoder?.dispose();await fs.rm(j.dir,{recursive:true,force:true});}
 }
 register('import',async()=>{
   const r=await dialog.showOpenDialog(win,{properties:['openFile','multiSelections'],filters:[{name:'图片与视频',extensions:Object.keys(mime).map(x=>x.slice(1))}]});
@@ -60,41 +62,44 @@ async function start(p,out){
   check(p);
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'screenlife-'));
   job={p,out,dir,n:0,count:Math.ceil(p.duration*FPS)};
-  try{job.handle=await fs.open(path.join(dir,'frames.pngstream'),'wx');}
+  try{job.video=path.join(dir,'video.mp4');job.encoder=startEncoder(ff,job.video,FPS);}
   catch(e){await clean();throw e;}
   return true;
 }
 async function frame(buf){
   if(!job||job.n>=job.count||buf.byteLength<8||buf.byteLength>W*H*5)throw Error('无效导出画面');
-  await job.handle.writeFile(Buffer.from(buf));job.n++;
+  await job.encoder.write(Buffer.from(buf));job.n++;
 }
 async function finish(){
   const j=job;
   if(!j||j.n!==j.count)throw Error('导出帧数不完整');
   const destTmp=path.join(path.dirname(j.out),'.screenlife-'+crypto.randomUUID()+'.mp4');
   try{
-    await j.handle.close();j.handle=null;
-    const args=['-nostdin','-hide_banner','-loglevel','error','-y','-f','image2pipe','-framerate',String(FPS),'-c:v','png','-i',path.join(j.dir,'frames.pngstream')];
+    await j.encoder.finish();
+    const args=['-nostdin','-hide_banner','-loglevel','error','-y','-i',j.video];
     const filters=[],mix=[];
     const audioCache=new Map();
     for(const w of j.p.windows){
       const a=j.p.assets.find(x=>x.id===w.asset);
-      if(a?.type!=='video'||w.volume<=0||w.start>=j.p.duration)continue;
+      const segments=spans(j.p,w);
+      if(!segments.length||a?.type!=='video'||w.volume<=0)continue;
       if(!audioCache.has(a.id)){
         const i=audioCache.size,f=path.join(j.dir,'source'+i),wav=f+'.wav';
         await fs.writeFile(f,Buffer.from(a.url.split(',')[1],'base64'));
-        try{await run(['-nostdin','-loglevel','error','-y','-i',f,'-vn','-map','0:a:0','-ar','48000','-ac','2',wav]);audioCache.set(a.id,wav);}
+        try{await run(['-nostdin','-loglevel','error','-y','-i',f,'-vn','-map','0:a:0','-t',String(j.p.duration-w.start),'-ar','48000','-ac','2',wav]);audioCache.set(a.id,wav);}
         catch(e){if(!String(e).includes('matches no streams'))throw e;audioCache.set(a.id,null);}
       }
       const wav=audioCache.get(a.id);if(!wav)continue;
-      const ms=Math.round(w.start*1000), i=mix.length+1;
-      args.push('-i',wav);
-      filters.push('['+i+':a]volume='+w.volume+',adelay='+ms+'|'+ms+'[a'+i+']');
-      mix.push('[a'+i+']');
+      for(const segment of segments){
+        const ms=Math.round(segment.at*1000), i=mix.length+1;
+        args.push('-ss',String(segment.source),'-t',String(segment.length),'-i',wav);
+        filters.push('['+i+':a]volume='+w.volume+',adelay='+ms+'|'+ms+'[a'+i+']');
+        mix.push('[a'+i+']');
+      }
     }
     args.push('-map','0:v');
     if(mix.length) args.push('-filter_complex',filters.join(';')+';'+mix.join('')+'amix=inputs='+mix.length+':normalize=0,alimiter,apad[a]','-map','[a]','-c:a','aac');
-    await run([...args,'-t',String(j.p.duration),'-c:v','h264_videotoolbox','-b:v','4M','-pix_fmt','yuv420p','-movflags','+faststart',destTmp]);
+    await run([...args,'-t',String(j.p.duration),'-c:v','copy','-movflags','+faststart',destTmp]);
     await fs.rename(destTmp,j.out);
   }finally{await fs.unlink(destTmp).catch(()=>{});await clean();}
   return j.out;
@@ -108,6 +113,7 @@ register('begin',async(p)=>{
 register('frame',frame);
 register('finish',finish);
 register('abort',clean);
+register('tour',async()=>validate(JSON.parse(await fs.readFile(path.join(__dirname,'examples','ApplicationTour.screenlife'),'utf8'))));
 app.whenReady().then(async()=>{
   session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_d,cb)=>cb({cancel:true}));
   win=new BrowserWindow({width:1440,height:960,minWidth:1000,minHeight:710,title:'桌面影像工作台',webPreferences:{
@@ -122,6 +128,7 @@ app.whenReady().then(async()=>{
   await win.loadFile('index.html');
   if(process.env.STUDIO_SMOKE_OUT&&process.argv.includes('--studio-smoke')){
     try{
+      await win.webContents.executeJavaScript('StudioSmoke.authoring()');
       if(process.env.STUDIO_SMOKE_EXAMPLE)await fs.writeFile(process.env.STUDIO_SMOKE_EXAMPLE,await win.webContents.executeJavaScript('StudioSmoke.example()'));
       const shot=process.env.STUDIO_SMOKE_SCREENSHOT;
       if(shot){
@@ -130,15 +137,22 @@ app.whenReady().then(async()=>{
       }
       const input=process.env.STUDIO_SMOKE_VIDEO;
       const url=input?'data:video/mp4;base64,'+(await fs.readFile(input)).toString('base64'):'';
-      const p=await win.webContents.executeJavaScript('StudioSmoke.project('+JSON.stringify(url)+')');
-      const copy=validate(JSON.parse(check(p)));
-      await win.webContents.executeJavaScript('StudioSmoke.reopen('+JSON.stringify(copy)+')');
-      await start(p,process.env.STUDIO_SMOKE_OUT);
-      for(let i=0;i<job.count;i++){
-        const b64=await win.webContents.executeJavaScript('StudioSmoke.frame('+i+')');
-        await frame(Buffer.from(b64,'base64'));
-      }
-      await finish(); console.log('STUDIO_SMOKE_OK');app.exit(0);
+      const temp=await fs.mkdtemp(path.join(os.tmpdir(),'studio-check-'));
+      try{
+        const projectFile=path.join(temp,'roundtrip.screenlife');
+        const output=process.env.STUDIO_SMOKE_OUT;
+        // Only the native file picker is substituted. The renderer uses the
+        // normal preload API, disk IO, PNG transfer and encoder.
+        dialog.showSaveDialog=async(_parent,options)=>({canceled:false,filePath:options.filters[0].extensions[0]==='mp4'?output:projectFile});
+        dialog.showOpenDialog=async()=>({canceled:false,filePaths:[projectFile]});
+        if(process.env.STUDIO_SMOKE_PROJECT){
+          const fixture=validate(JSON.parse(await fs.readFile(process.env.STUDIO_SMOKE_PROJECT,'utf8')));
+          await win.webContents.executeJavaScript('StudioSmoke.reopen('+JSON.stringify(fixture)+')');
+        }else await win.webContents.executeJavaScript('StudioSmoke.project('+JSON.stringify(url)+')');
+        await win.webContents.executeJavaScript('StudioSmoke.roundTrip()');
+        if(!(await fs.stat(output)).size)throw Error('导出文件为空');
+      }finally{await fs.rm(temp,{recursive:true,force:true});}
+      console.log('STUDIO_SMOKE_OK');app.exit(0);
     }catch(e){console.error(e);await clean();app.exit(1);}
   }
 });

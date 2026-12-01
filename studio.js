@@ -1,5 +1,8 @@
 const E=Engine, {W,H,FPS,clamp}=E, $=id=>document.getElementById(id);
 const canvas=$('view'), ctx=canvas.getContext('2d',{alpha:false});
+let appHits=[];
+const orderedAppEvents=()=>p.events.filter(e=>e.kind==='app').sort((a,b)=>a.t-b.t);
+const videoWindow=w=>w.type==='video'||(w.type==='app'&&w.app==='youtube');
 new ResizeObserver(([entry])=>{
   const ring=entry.contentRect, scale=Math.min(ring.width/W,ring.height/H);
   canvas.style.width=Math.floor(W*scale)+'px';canvas.style.height=Math.floor(H*scale)+'px';
@@ -44,6 +47,11 @@ function demo(){
   ];return q;
 }
 const redoStack=[];
+function hasEventSpace(count){
+  if(p.events.length+count<=1200)return true;
+  msg('时间线最多容纳 1200 个事件。可删除已有事件后重试。');
+  return false;
+}
 function snapshot(){
   return {...p,assets:[...p.assets],windows:p.windows.map(w=>({...w})),events:p.events.map(e=>({...e}))};
 }
@@ -85,6 +93,7 @@ function imgFit(v,x,y,w,h,cover=false){
   ctx.drawImage(v,x+(w-iw*s)/2,y+(h-ih*s)/2,iw*s,ih*s);ctx.restore();return true;
 }
 function draw(time, editing){
+  appHits=[];
   const g=ctx.createLinearGradient(0,0,W,H);g.addColorStop(0,'#405699');g.addColorStop(.53,'#434671');g.addColorStop(1,'#122b46');
   ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
   const wall=media.get(p.wallpaper);if(wall)imgFit(wall,0,0,W,H,true);
@@ -105,7 +114,10 @@ function draw(time, editing){
     shape(x,y,ww,38,0,'#d8dee9');
     for(let i=0;i<3;i++){ctx.fillStyle=['#ed7873','#f2bd65','#72c596'][i];ctx.beginPath();ctx.arc(x+15+i*17,y+19,5,0,2*Math.PI);ctx.fill();}
     text(w.title,x+70,y+25,'#27314a',16,ww-76);
-    if(w.type==='image'||w.type==='video'){
+    if(w.type==='app'){
+      const zones=paintApplication(w,{x,y,w:ww,h},time);
+      if(editing)appHits.push(...zones.map(zone=>({...zone,id:w.id})));
+    }else if(w.type==='image'||w.type==='video'){
       shape(x,y+38,ww,h-38,0,'#151d29');
       if(!media.has(w.asset)||!imgFit(media.get(w.asset),x,y+38,ww,h-38))text('素材预览',x+17,y+69,'#cbd7e4',17);
     }else{
@@ -142,9 +154,10 @@ function syncVideos(time,run){
     if(v?.tagName!=='VIDEO'||used.has(w.asset))continue;
     used.add(w.asset);v.volume=w.volume;
     if(!Number.isFinite(v.duration))continue;
-    const at=clamp(time-w.start,0,Math.max(0,v.duration-0.01));
+    const playback=AppScenes.clock(AppScenes.spans(p,w),time);
+    const at=clamp(playback.position,0,Math.max(0,v.duration-0.01));
     if(Math.abs(v.currentTime-at)>(run?.23:.025))v.currentTime=at;
-    if(run&&time>=w.start&&time-w.start<v.duration){if(v.paused)v.play().catch(()=>{});}else v.pause();
+    if(run&&playback.playing&&playback.position<v.duration){if(v.paused)v.play().catch(()=>{});}else v.pause();
   }
   for(const [id,video] of media)if(video.tagName==='VIDEO'&&!used.has(id))video.pause();
 }
@@ -195,6 +208,33 @@ function add(type,asset=''){
   p.windows.push(w);select(w.id);msg('窗口已添加；左侧素材可继续添加。');
 }
 function select(id,eventId=''){sel=id;eid=eventId;refresh();}
+function addApplication(app){
+  if(p.windows.length>=32)return msg('最多支持 32 个窗口');
+  stop();saveUndo();const w=E.win('app');Object.assign(w,{app,title:AppScenes.names[app],start:t,x:110,y:81,w:930,h:530,
+    person:app==='wechat'?'家里':'影像手记',
+    text:({wechat:'到家给我发个消息。',chrome:'journal.example/首页',x:'日常记录：黄昏，河边的第一盏灯亮了。',youtube:'下班以后，沿河走一会儿',custom:'请选择本地界面截图'})[app]});
+  p.windows.push(w);select(w.id);
+}
+function appAction(w,op,initial){
+  if(!hasEventSpace(1))return;
+  const value=initial??(op==='screen'?p.assets.find(a=>a.type==='image')?.id:AppScenes.defaults[op]||'');
+  if(value==null)return msg('请先导入一张界面截图。');
+  stop();saveUndo();
+  const e=E.event(w.id,'app',t,op==='draft'?1:0,{op,value});p.events.push(e);select(w.id,e.id);
+}
+function assetSelect(title,w,type){
+  const label=element('label',title,'field'),s=element('select');
+  s.add(new Option('无', ''));
+  for(const a of p.assets.filter(a=>a.type===type))s.add(new Option(a.name,a.id));
+  s.value=w.asset;
+  s.onchange=()=>{
+    if(type==='video'&&s.value&&p.windows.some(other=>other.id!==w.id&&other.asset===s.value)){
+      s.value=w.asset;return msg('该视频已绑定另一个窗口。');
+    }
+    saveUndo();w.asset=s.value;refresh();
+  };
+  label.append(s);return label;
+}
 function fld(label,val,fn,{min,max,step=.1,type='text'}={}){
   const l=element('label',label,'field'),i=element(type==='area'?'textarea':'input');
   if(type!=='area')i.type=type;
@@ -209,6 +249,15 @@ function ins(){
   at.replaceChildren();
   if(!w){at.append(fld('工程名称',p.title,v=>p.title=v),element('p','选中画面或时间线上的窗口进行编辑。','hint'));return;}
   at.append(element('div',w.title,'badge'),fld('窗口名称',w.title,v=>w.title=v));
+  if(w.type==='app'){
+    at.append(fld(w.app==='wechat'?'联系人':'作者 / 来源',w.person,v=>w.person=v),
+      fld(w.app==='chrome'?'起始地址':'初始内容',w.text,v=>w.text=v,{type:'area'}),
+      assetSelect(videoWindow(w)?'本地视频':'配图 / 截图',w,videoWindow(w)?'video':'image'));
+    if(['chrome','youtube'].includes(w.app))at.append(fld(w.app==='chrome'?'页面正文（每行一段）':'推荐视频标题（每行一条）',w.body||'',v=>w.body=v,{type:'area'}));
+    const group=element('div','','event-tools');
+    for(const op of AppScenes.available[w.app])group.append(btn(AppScenes.actions[op],()=>appAction(w,op)));
+    at.append(group);
+  }
   if(w.type==='text'||w.type==='chat')at.append(fld('初始文字',w.text,v=>w.text=v,{type:'area'}));
   if(w.type==='video'||w.type==='image'){
     const list=element('label','替换素材','field'),s=element('select');
@@ -218,21 +267,28 @@ function ins(){
     s.value=w.asset;
     s.onchange=()=>{if(w.type==='video'&&p.windows.some(x=>x.id!==w.id&&x.asset===s.value)){s.value=w.asset;return msg('这个视频已在另一窗口中使用。');}saveUndo();w.asset=s.value;refresh();};list.append(s);at.append(list);
   }
-  if(w.type==='video')at.append(num('音量（0–1）',w.volume,v=>w.volume=v,0,1));
+  if(videoWindow(w))at.append(num('音量（0–1）',w.volume,v=>w.volume=v,0,1));
   at.append(num('初次出现（秒）',w.start,v=>w.start=v,0,p.duration));
   const tools=element('div','','event-tools');
   for(const k of ['front','back','show','hide','click',...(w.type==='text'||w.type==='chat'?['type']:[])]){
     tools.append(btn(E.kinds[k],()=>{
+      if(!hasEventSpace(1))return;
       saveUndo();const v=k==='click'?E.event(w.id,k,t,.65,{anchorX:.5,anchorY:.5}):E.event(w.id,k,t,k==='type'?1.4:0,k==='type'?{text:w.text+'…'}:{});
       p.events.push(v);select(w.id,v.id);msg('事件已插入播放头位置。');
     }));
   }
   at.append(tools,btn('删除窗口',()=>{saveUndo();p.windows=p.windows.filter(q=>q.id!==w.id);p.events=p.events.filter(q=>q.target!==w.id);select('');},'danger'));
   if(!e) {at.append(element('p','在 0 秒拖动会修改初始布局；在其他时间拖动会添加一个移动事件。','hint'));return;}
-  at.append(element('hr'),element('div',E.kinds[e.kind],'badge'));
+  at.append(element('hr'),element('div',e.kind==='app'?AppScenes.actions[e.op]:E.kinds[e.kind],'badge'));
+  if(e.kind==='app'&&Object.hasOwn(AppScenes.defaults,e.op))at.append(fld('操作内容',e.value,v=>e.value=v,{type:'area'}));
+  if(e.kind==='app'&&e.op==='screen'){
+    const l=element('label','切换后的截图','field'),s=element('select');
+    for(const a of p.assets.filter(a=>a.type==='image'))s.add(new Option(a.name,a.id));
+    s.value=e.value;s.onchange=()=>{saveUndo();e.value=s.value;refresh();};l.append(s);at.append(l);
+  }
   const fields=element('div','','fields');
   fields.append(num('起始秒',e.t,v=>e.t=v,0,p.duration));
-  if(['move','type','click'].includes(e.kind))fields.append(num('持续秒',e.d,v=>e.d=v,0,p.duration));
+  if(['move','type','click'].includes(e.kind)||e.op==='draft')fields.append(num('持续秒',e.d,v=>e.d=v,0,p.duration));
   if(e.kind==='click')for(const [k,label] of [['anchorX','横向位置 %'],['anchorY','纵向位置 %']])fields.append(num(label,Math.round(e[k]*100),v=>e[k]=v/100,0,100));
   if(e.kind==='move')for(const [k,label,min,max] of [['x','目标 X',-900,1270],['y','目标 Y',0,700],['w','宽',90,1280],['h','高',70,720]])fields.append(num(label,Math.round(e[k]),v=>e[k]=v,min,max));
   at.append(fields);
@@ -266,10 +322,10 @@ function tracks(){
     for(const [i,row] of (rows.length?rows:[{events:[]}]).entries()){
       const body=lane(i?'↳ '+w.title:w.title,'',w.id);
       for(const e of row.events){
-        const b=btn(E.kinds[e.kind],()=>{},'event '+e.kind+(e.id===eid?' selected':''));
+        const b=btn(e.kind==='app'?AppScenes.actions[e.op]:E.kinds[e.kind],()=>{},'event '+e.kind+(e.id===eid?' selected':''));
         const style=()=>{b.style.left=clamp(e.t/p.duration*100,0,99)+'%';b.style.width=Math.min(100*(1-e.t/p.duration),e.d/p.duration*100)+'%';};
         style();b.title=E.kinds[e.kind]+' · '+e.t+' 秒';body.append(b);
-        const edge=element('span','','edge');if(['move','type','click'].includes(e.kind))b.append(edge);
+        const edge=element('span','','edge');if(['move','type','click'].includes(e.kind)||e.op==='draft')b.append(edge);
         b.onpointerdown=ev=>{
           if(ev.button!==0)return;
           ev.stopPropagation();stop();sel=w.id;eid=e.id;ins();
@@ -302,6 +358,12 @@ function refresh(){
   showLists();ins();tracks();marker();syncVideos(t,playing);render();
 }
 function xy(ev){const r=canvas.getBoundingClientRect();return {x:(ev.clientX-r.left)*W/r.width,y:(ev.clientY-r.top)*H/r.height};}
+canvas.ondblclick=ev=>{
+  if(busy||playing)return;
+  const {x,y}=xy(ev),w=p.windows.find(w=>w.id===sel);
+  const area=appHits.findLast(h=>h.id===sel&&x>=h.x&&x<h.x+h.w&&y>=h.y&&y<h.y+h.h);
+  if(area&&w)appAction(w,area.op,area.value);
+};
 canvas.onpointerdown=ev=>{
   if(ev.button!==0||busy)return;
   stop();const {x,y}=xy(ev);
@@ -323,8 +385,10 @@ canvas.onlostpointercapture=()=>{
   const {win,box,moved}=drag;drag=null;
   if(!moved){render();return;}
   const w=p.windows.find(w=>w.id===win),g={x:Math.round(box.x),y:Math.round(box.y),w:Math.round(box.w),h:Math.round(box.h)};
+  const initial=t<.015&&!p.events.some(e=>e.target===win&&e.kind==='move'&&e.t===0);
+  if(!initial&&!hasEventSpace(1)){render();return;}
   saveUndo();
-  if(t<.015&&!p.events.some(e=>e.target===win&&e.kind==='move'&&e.t===0))Object.assign(w,g);
+  if(initial)Object.assign(w,g);
   else{
     const d=Math.min(.6,p.duration-t),e=E.event(win,'move',t,d,g);p.events.push(e);eid=e.id;seek(t+d);
   }
@@ -333,10 +397,11 @@ canvas.onlostpointercapture=()=>{
 function preset(kind){
   stop();const current=E.state(p,t),a=current.find(w=>w.id===sel&&w.visible),b=current.find(w=>w.id===$('partner').value&&w.visible);
   if(!a||(!b&&kind!=='stack'))return msg('请选中可见窗口，并准备另一扇可见窗口。');
-  if(kind==='stack'&&a.type==='video')return msg('样品的复制堆叠支持照片、文字、聊天窗口。');
+  if(kind==='stack'&&videoWindow(a)&&a.asset)return msg('含视频的窗口需分别绑定素材。');
   const span=kind==='cover'?3.6:1.3;
   if(t+span>p.duration&&t+span>120)return msg('样品的时间线最长 120 秒。');
   if(kind==='stack'&&p.windows.length>29)return msg('窗口数量已接近上限。');
+  if(!hasEventSpace(kind==='cover'?3:kind==='side'?2:0))return;
   saveUndo();p.duration=Math.max(p.duration,Math.ceil(t+span));
   const go=(w,at,d,x,y,ww=w.w,h=w.h)=>E.event(w.id,'move',at,d,{x,y,w:ww,h});
   if(kind==='cover'){
@@ -358,6 +423,7 @@ async function videoAt(v,at){
   }
   const goal=clamp(at,0,Math.max(0,v.duration-.015));
   if(Math.abs(v.currentTime-goal)>.008){const done=waitEvent(v,'seeked');v.currentTime=goal;await done;}
+  else if(v.seeking)await waitEvent(v,'seeked');
 }
 function waitEvent(v,name){
   return new Promise((res,rej)=>{
@@ -368,7 +434,7 @@ function waitEvent(v,name){
 async function prepareFrame(time){
   await Promise.all(p.windows.map(async w=>{
     const v=media.get(w.asset);
-    if(w.type==='video'&&v)await videoAt(v,time-w.start);
+    if(videoWindow(w)&&v)await videoAt(v,AppScenes.clock(AppScenes.spans(p,w),time).position);
   }));
   draw(time,false);
 }
@@ -378,6 +444,12 @@ async function exportFilm(){
   const progress=$('progress');let started=false;
   try{
     started=await local.begin(p);if(!started)return;
+    const images=new Set([p.wallpaper,...p.windows.filter(w=>w.type==='image'||(w.type==='app'&&!videoWindow(w))).map(w=>w.asset),...p.events.filter(e=>e.kind==='app'&&e.op==='screen').map(e=>e.value)]);
+    for(const id of images){
+      if(!id)continue;
+      try{await media.get(id).decode();}
+      catch{throw Error('无法导出图片：'+p.assets.find(a=>a.id===id)?.name);}
+    }
     progress.hidden=false;
     const n=Math.ceil(p.duration*FPS);
     for(let i=0;i<n;i++){
@@ -394,6 +466,7 @@ async function exportFilm(){
 }
 $('new').onclick=()=>{if(discard())setProject(E.blank());};
 $('demo').onclick=()=>{if(discard())setProject(demo());};
+$('tour').onclick=attempt(async()=>{if(discard()){setProject(await local.tour());msg('播放演示，或在时间线上选择应用操作进行修改。');}});
 $('open').onclick=attempt(async()=>{if(!discard())return;const q=await local.open();if(q){setProject(q);msg('已打开工程。');}});
 $('save').onclick=attempt(async()=>{if(await local.save(p)){dirty=false;msg('工程已保存，包含所选素材。');}});
 $('undo').onclick=undo;$('export').onclick=attempt(exportFilm);
@@ -411,6 +484,7 @@ $('duration').onchange=e=>{
   if(v>=1&&v<=120){saveUndo();p.duration=v;t=Math.min(t,v);}refresh();
 };
 document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>add(b.dataset.add));
+for(const [key,title] of Object.entries(AppScenes.names))$('app-library').append(btn(title,()=>addApplication(key)));
 for(const k of ['cover','side','stack'])$(k).onclick=()=>preset(k);
 window.addEventListener('keydown',ev=>{
   if(busy||/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(ev.target.tagName))return;
@@ -419,6 +493,20 @@ window.addEventListener('keydown',ev=>{
 });
 setProject(demo());
 globalThis.StudioSmoke={
+  async authoring(){
+    for(const [key,title] of Object.entries(AppScenes.names)){
+      [...$('app-library').children].find(button=>button.textContent===title).click();
+      const window=p.windows.at(-1);
+      if(window.app!==key)throw Error('新建应用失败：'+title);
+      const op=AppScenes.available[key].find(op=>op!=='screen');
+      [...$('inspector').querySelectorAll('button')].find(button=>button.textContent===AppScenes.actions[op]).click();
+      if(p.events.at(-1).op!==op)throw Error('应用事件未写入：'+title);
+    }
+    const tour=await local.tour();setProject(tour);
+    seek(11.5);
+    if(!E.state(p,t).find(w=>w.app==='youtube'&&w.visible))throw Error('内置演示工程未恢复');
+    setProject(demo());
+  },
   ready:async()=>{
     await media.get(p.assets[0].id).decode();draw(0,true);
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
@@ -440,6 +528,13 @@ globalThis.StudioSmoke={
     seek(0);return p;
   },
   reopen:q=>setProject(q),
+  async roundTrip(){
+    if(!await local.save(p))throw Error('测试工程保存失败');
+    const restored=await local.open();
+    if(JSON.stringify(restored)!==JSON.stringify(p))throw Error('重新打开后的工程不同');
+    setProject(restored);
+    await exportFilm();
+  },
   example:()=>JSON.stringify(demo(),null,2),
   frame:async i=>{await prepareFrame(i/FPS);return canvas.toDataURL('image/png').split(',')[1];}
 };

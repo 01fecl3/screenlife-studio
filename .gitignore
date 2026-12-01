@@ -4,4 +4,5 @@ verification/
 build/
 *.screenlife
 !examples/WindowStudy.screenlife
+!examples/ApplicationTour.screenlife
 .DS_Store
